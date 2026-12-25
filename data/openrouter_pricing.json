@@ -1,0 +1,111 @@
+{
+  "source": "https://openrouter.ai/api/v1/models",
+  "fetched_at": "2026-12-25T09:03:31+00:00",
+  "live_matched_models": 8,
+  "models": [
+    {
+      "id": "anthropic/claude-haiku-4.5",
+      "label": "Claude Haiku 4.5",
+      "provider": "Anthropic",
+      "tier": "fast",
+      "prompt_per_m": 1.0,
+      "completion_per_m": 5.0,
+      "cache_read_per_m": 0.1,
+      "context_length": 200000,
+      "p95_ttft_s": 0.42,
+      "eval_pass_rate": 0.873,
+      "pricing_source": "openrouter_live"
+    },
+    {
+      "id": "google/gemini-2.5-flash-lite",
+      "label": "Gemini 2.5 Flash Lite",
+      "provider": "Google",
+      "tier": "fast",
+      "prompt_per_m": 0.1,
+      "completion_per_m": 0.4,
+      "cache_read_per_m": 0.01,
+      "context_length": 1048576,
+      "p95_ttft_s": 0.34,
+      "eval_pass_rate": 0.853,
+      "pricing_source": "openrouter_live"
+    },
+    {
+      "id": "openai/gpt-4.1-mini",
+      "label": "GPT-4.1 Mini",
+      "provider": "OpenAI",
+      "tier": "fast",
+      "prompt_per_m": 0.4,
+      "completion_per_m": 1.6,
+      "cache_read_per_m": 0.1,
+      "context_length": 1047576,
+      "p95_ttft_s": 0.48,
+      "eval_pass_rate": 0.867,
+      "pricing_source": "openrouter_live"
+    },
+    {
+      "id": "deepseek/deepseek-chat-v3-0324",
+      "label": "DeepSeek V3",
+      "provider": "DeepSeek",
+      "tier": "fast",
+      "prompt_per_m": 0.25,
+      "completion_per_m": 1.0,
+      "cache_read_per_m": 0.0625,
+      "context_length": 163840,
+      "p95_ttft_s": 0.82,
+      "eval_pass_rate": 0.847,
+      "pricing_source": "openrouter_live"
+    },
+    {
+      "id": "anthropic/claude-sonnet-4.6",
+      "label": "Claude Sonnet 4.6",
+      "provider": "Anthropic",
+      "tier": "frontier",
+      "prompt_per_m": 3.0,
+      "completion_per_m": 15.0,
+      "cache_read_per_m": 0.3,
+      "context_length": 1000000,
+      "p95_ttft_s": 1.12,
+      "eval_pass_rate": 0.947,
+      "pricing_source": "openrouter_live"
+    },
+    {
+      "id": "openai/gpt-5",
+      "label": "GPT-5",
+      "provider": "OpenAI",
+      "tier": "frontier",
+      "prompt_per_m": 1.25,
+      "completion_per_m": 10.0,
+      "cache_read_per_m": 0.125,
+      "context_length": 400000,
+      "p95_ttft_s": 1.24,
+      "eval_pass_rate": 0.94,
+      "pricing_source": "openrouter_live"
+    },
+    {
+      "id": "google/gemini-2.5-pro-preview",
+      "label": "Gemini 2.5 Pro",
+      "provider": "Google",
+      "tier": "frontier",
+      "prompt_per_m": 1.25,
+      "completion_per_m": 10.0,
+      "cache_read_per_m": 0.125,
+      "context_length": 1048576,
+      "p95_ttft_s": 1.38,
+      "eval_pass_rate": 0.933,
+      "pricing_source": "openrouter_live"
+    },
+    {
+      "id": "anthropic/claude-opus-4.6",
+      "label": "Claude Opus 4.6",
+      "provider": "Anthropic",
+      "tier": "flagship",
+      "prompt_per_m": 5.0,
+      "completion_per_m": 25.0,
+      "cache_read_per_m": 0.5,
+      "context_length": 1000000,
+      "p95_ttft_s": 1.78,
+      "eval_pass_rate": 0.96,
+      "pricing_source": "openrouter_live"
+    }
+  ]
+}
