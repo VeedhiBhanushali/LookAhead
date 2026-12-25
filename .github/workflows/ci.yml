@@ -14,12 +14,15 @@ jobs:
       - uses: astral-sh/setup-uv@v5
         with:
           python-version: "3.12"
+          enable-cache: false
       - name: Install dependencies
-        run: uv pip install --system -e ".[dev]"
+        run: |
+          uv venv .venv
+          uv pip install --python .venv/bin/python -e ".[dev]"
       - name: Lint with ruff
-        run: ruff check src tests
+        run: .venv/bin/ruff check src tests
       - name: Run pytest suite
-        run: pytest -v
+        run: .venv/bin/pytest -v
 
   web:
     runs-on: ubuntu-latest
