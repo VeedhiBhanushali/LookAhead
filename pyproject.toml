@@ -1,0 +1,47 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "lookahead"
+version = "0.1.0"
+description = "Release-risk copilot, MCP approval gate, multi-model router, and SQL drift validator for engineering programs"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+authors = [
+    { name = "Veedhi Bhanushali", email = "bhanushaliveedhi@gmail.com" },
+]
+dependencies = [
+    "click>=8.1.7",
+    "duckdb>=1.1.3",
+    "httpx>=0.28.0",
+    "mcp>=1.2.0",
+    "numpy>=1.26.4",
+    "pydantic>=2.10.0",
+    "scikit-learn>=1.5.2",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+    "ruff>=0.8.0",
+]
+
+[project.scripts]
+lookahead = "lookahead.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/lookahead"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501"]
