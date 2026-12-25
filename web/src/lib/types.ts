@@ -173,6 +173,7 @@ export interface TeamBreakdownRow {
   team: string;
   tickets: number;
   p50_review_hrs: number;
+  baseline_p50_hrs?: number;
   rework_pct: number;
   null_owner_pct: number;
 }
@@ -252,6 +253,7 @@ export interface DashboardData {
   };
   pareto: ParetoPoint[];
   evals: {
+    execution_mode: string;
     total_cases: number;
     fast_model: string;
     frontier_model: string;
@@ -288,6 +290,7 @@ export interface DashboardData {
   };
   drift: {
     engine: string;
+    dataset_label: string;
     baseline_table: string;
     current_table: string;
     rows_validated: number;
@@ -295,6 +298,17 @@ export interface DashboardData {
     summary: { critical: number; warning: number; passed: number };
     checks: DriftCheckItem[];
     team_breakdown: TeamBreakdownRow[];
+    fault_drill?: {
+      engine: string;
+      dataset_label: string;
+      baseline_table: string;
+      current_table: string;
+      rows_validated: number;
+      publish_gate: "BLOCKED" | "WARN" | "CLEAR";
+      summary: { critical: number; warning: number; passed: number };
+      checks: DriftCheckItem[];
+      team_breakdown: TeamBreakdownRow[];
+    };
   };
   approvals: {
     proposals: PlanDiffProposal[];
@@ -306,18 +320,5 @@ export interface DashboardData {
       actor: string;
       note?: string;
     }>;
-    pilot_benchmark: {
-      teams_piloted: number;
-      sprints_logged: number;
-      manual_prep_minutes: number;
-      assisted_prep_minutes: number;
-      time_saved_pct: number;
-      drafts_proposed: number;
-      approved_unedited: number;
-      edited_then_approved: number;
-      rejected: number;
-      approval_rate_pct: number;
-      unedited_rate_pct: number;
-    };
   };
 }

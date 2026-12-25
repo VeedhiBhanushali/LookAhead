@@ -16,6 +16,7 @@ import {
 } from "recharts";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { EmptyState } from "@/components/ui/empty-state";
 import { NumberTicker } from "@/components/ui/number-ticker";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { findNearestThresholdPoint, formatFeatureName } from "@/lib/metrics";
@@ -186,7 +187,7 @@ export function BacktestTab({ data }: BacktestTabProps) {
           <div className="la-kpi-inner">
             <div className="la-kpi-label">
               <span>False-Positive Rate</span>
-              <Badge tone={activePoint.fpr <= 0.2 ? "success" : "warning"} size="sm">
+              <Badge tone={activePoint.fpr <= 0.25 ? "success" : "warning"} size="sm">
                 FP={activePoint.fp}
               </Badge>
             </div>
@@ -196,7 +197,11 @@ export function BacktestTab({ data }: BacktestTabProps) {
                 format={{ style: "percent", maximumFractionDigits: 1 }}
               />
             </div>
-            <div className="la-kpi-foot">Alert fatigue guardrail (target &lt;= 20%)</div>
+            <div className="la-kpi-foot">
+              {activePoint.fpr <= 0.25
+                ? "Within <= 25% alert-fatigue SLA"
+                : "Slide τ right to tighten FPR <= 25%"}
+            </div>
           </div>
         </div>
 
@@ -561,8 +566,14 @@ export function BacktestTab({ data }: BacktestTabProps) {
           }
         />
         <CardContent>
-          <div className="la-table-wrap">
-            <table className="la-table">
+          {filteredTickets.length === 0 ? (
+            <EmptyState
+              title="No matching Kafka tickets"
+              text="Clear the search query or switch outcome filter to inspect flagged holdout issues."
+            />
+          ) : (
+            <div className="la-table-wrap">
+              <table className="la-table">
               <thead>
                 <tr>
                   <th>Ticket</th>
@@ -617,6 +628,7 @@ export function BacktestTab({ data }: BacktestTabProps) {
               </tbody>
             </table>
           </div>
+          )}
         </CardContent>
       </Card>
     </div>

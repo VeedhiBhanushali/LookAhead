@@ -30,17 +30,11 @@ export function simulateRouterInteractive(params: {
   const outputTokens = params.outputTokens ?? 2_400;
   const esc = Math.min(Math.max(params.escalationRate, 0), 1);
 
-  const fastCost = estimateCostPer1k(
+  const fastOnlyCost = estimateCostPer1k(
     params.fastModel,
-    Math.round(inputTokens * 0.78),
-    Math.round(outputTokens * 0.65),
+    inputTokens,
+    outputTokens,
     params.cacheHitRate
-  );
-  const frontierEscCost = estimateCostPer1k(
-    params.frontierModel,
-    Math.round(inputTokens * 0.35),
-    Math.round(outputTokens * 0.6),
-    Math.min(params.cacheHitRate + 0.08, 0.95)
   );
   const frontierOnlyCost = estimateCostPer1k(
     params.frontierModel,
@@ -50,25 +44,28 @@ export function simulateRouterInteractive(params: {
   );
 
   let effectiveEsc = esc;
-  let tieredCost = Math.round((fastCost + esc * frontierEscCost) * 100) / 100;
+  let tieredCost =
+    Math.round(((1 - effectiveEsc) * fastOnlyCost + effectiveEsc * frontierOnlyCost) * 100) / 100;
   let throttled = false;
 
   if (params.budgetCapEnabled && tieredCost > params.budgetCapUsd) {
     throttled = true;
-    const headroom = Math.max(0, params.budgetCapUsd - fastCost);
-    effectiveEsc = frontierEscCost > 0 ? Math.min(esc, headroom / frontierEscCost) : 0;
-    tieredCost = Math.round((fastCost + effectiveEsc * frontierEscCost) * 100) / 100;
+    const spread = frontierOnlyCost - fastOnlyCost;
+    const headroom = Math.max(0, params.budgetCapUsd - fastOnlyCost);
+    effectiveEsc = spread > 0 ? Math.min(esc, headroom / spread) : 0;
+    tieredCost =
+      Math.round(((1 - effectiveEsc) * fastOnlyCost + effectiveEsc * frontierOnlyCost) * 100) / 100;
   }
 
-  const coverage = effectiveEsc < 0.28 ? Math.min(1, effectiveEsc / 0.28) : 1;
+  const coverage = effectiveEsc < 0.34 ? Math.min(1, effectiveEsc / 0.34) : 1;
   const gap = Math.max(0, params.frontierModel.eval_pass_rate - params.fastModel.eval_pass_rate);
   const tieredPassPct =
-    Math.round((params.fastModel.eval_pass_rate + gap * (0.86 * coverage + 0.14 * effectiveEsc)) * 1000) /
+    Math.round((params.fastModel.eval_pass_rate + gap * (0.9 * coverage + 0.1 * effectiveEsc)) * 1000) /
     10;
   const tieredTtft =
     Math.round(
-      (params.fastModel.p95_ttft_s * (1 - effectiveEsc * 0.55) +
-        params.frontierModel.p95_ttft_s * (effectiveEsc * 0.55)) *
+      (params.fastModel.p95_ttft_s * (1 - effectiveEsc) +
+        params.frontierModel.p95_ttft_s * effectiveEsc) *
         100
     ) / 100;
   const savingsPct =

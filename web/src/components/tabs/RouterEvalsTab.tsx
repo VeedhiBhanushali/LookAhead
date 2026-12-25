@@ -39,7 +39,7 @@ export function RouterEvalsTab({ data }: RouterEvalsTabProps) {
   const [fastId, setFastId] = useState(fastModels[1]?.id ?? fastModels[0].id);
   const [frontierId, setFrontierId] = useState(frontierModels[0].id);
   const [cacheHit, setCacheHit] = useState(68);
-  const [escalationPct, setEscalationPct] = useState(24);
+  const [escalationPct, setEscalationPct] = useState(33);
   const [budgetCapOn, setBudgetCapOn] = useState(false);
   const [budgetCapUsd, setBudgetCapUsd] = useState(45);
   const [inspectorMode, setInspectorMode] = useState<"diffs" | "guardrails">("diffs");
@@ -268,7 +268,7 @@ export function RouterEvalsTab({ data }: RouterEvalsTabProps) {
             <div className="la-stack" style={{ gap: 14 }}>
               <div>
                 <div style={{ fontSize: 12, fontWeight: 500, marginBottom: 5 }}>
-                  Fast Extraction Tier (78% of tokens)
+                  Fast Default Tier ({100 - escalationPct}% of runs)
                 </div>
                 <select
                   className="la-select"
@@ -366,7 +366,7 @@ export function RouterEvalsTab({ data }: RouterEvalsTabProps) {
       <Card>
         <CardHeader
           title="150-Case Golden Evaluation Matrix"
-          description="Deterministic allowlist + OWASP prompt-injection + RBAC checks run in code across every tier"
+          description="Exact-match triage engines (single-pass vs multi-hop cross-source) + deterministic OWASP, allowlist, and RBAC checks"
           action={
             <Badge tone="success" size="sm">
               -{data.evals.cost_savings_vs_frontier_pct}% cost vs frontier-only

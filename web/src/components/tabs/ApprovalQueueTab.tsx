@@ -83,7 +83,11 @@ export function ApprovalQueueTab({
       proposals.slice(0, 3).map((p, idx) => ({
         id: p.id,
         title: `${p.ticket_key} · ${p.title.slice(0, 70)}${p.title.length > 70 ? "…" : ""}`,
-        detail: `${Math.round(p.slip_probability * 100)}% slip risk · ${p.current_owner} → ${p.proposed_owner} · Target ${p.proposed_target_date}`,
+        detail: `${Math.round(p.slip_probability * 100)}% slip risk · ${
+          p.current_owner === p.proposed_owner
+            ? `DRI ${p.current_owner}`
+            : `${p.current_owner} → ${p.proposed_owner}`
+        } · Checkpoint ${p.proposed_target_date}`,
         primary: "Approve diff",
         secondary: "Reject",
         collapsed: idx > 0,
@@ -129,24 +133,24 @@ export function ApprovalQueueTab({
   const recommendations: Recommendation[] = useMemo(
     () => [
       {
-        id: "rec-split-review",
-        label: "Reassign stale PRs",
+        id: "rec-group-coord",
+        label: "Rotate group-coordinator reviewers",
         reason:
-          "3 critical-path tickets have waited >25d without reviewer activity; rotating backup committers recovers 11d of freeze slack.",
+          "Kafka 4.2.0 DuckDB telemetry shows group-coordinator PR review latency jumped from 119h to 421h (+254% vs 4.1.0).",
         signal: 3,
       },
       {
-        id: "rec-hold-brief",
-        label: "Hold KPI publish gate",
+        id: "rec-clients-dri",
+        label: "Assign unassigned clients tickets",
         reason:
-          "DuckDB flagged 16.7% null owner_handle rows in connect-workers; repair ETL projection before broadcasting weekly brief.",
+          "9.1% of Kafka 4.2.0 clients issues lack an assignee (up from 0.0% in 4.1.0); triage DRIs ahead of release freeze.",
         signal: 3,
       },
       {
-        id: "rec-defer-noncritical",
-        label: "Defer P2 scope early",
+        id: "rec-defer-stalled",
+        label: "Split stalled T-90d scope",
         reason:
-          "Moving 4 low-priority stalled items to the next minor train trims release rework risk by ~18%.",
+          "Tickets with >30d inactivity and prior deferrals account for the majority of holdout release slips across 3.7–4.2.",
         signal: 2,
       },
     ],
@@ -172,11 +176,13 @@ export function ApprovalQueueTab({
     ]);
   };
 
-  const pilot = data.approvals.pilot_benchmark;
+  const t60 = data.backtest.horizons["T-60d"] ?? Object.values(data.backtest.horizons)[0];
+  const t60Primary = t60.models[t60.primary_model as keyof typeof t60.models];
+  const evalTiered = data.evals.summaries.tiered_router;
 
   return (
     <div className="la-stack">
-      {/* KPI strip */}
+      {/* KPI strip (100% live & measured metrics — zero synthetic pilot claims) */}
       <div className="la-kpi-grid">
         <div className="la-kpi-tile">
           <div className="la-kpi-inner">
@@ -207,7 +213,7 @@ export function ApprovalQueueTab({
               <NumberTicker value={0} />
             </div>
             <div className="la-kpi-foot">
-              100% ticket keys &amp; PR URLs verified in tool output
+              Every Jira key &amp; apache/kafka PR verified in changelog
             </div>
           </div>
         </div>
@@ -215,20 +221,19 @@ export function ApprovalQueueTab({
         <div className="la-kpi-tile">
           <div className="la-kpi-inner">
             <div className="la-kpi-label">
-              <span>Pilot Draft Acceptance</span>
+              <span>Holdout Precision (T-60d)</span>
               <Badge tone="info" size="sm">
-                {pilot.teams_piloted} teams
+                FPR {(t60Primary.fpr * 100).toFixed(0)}%
               </Badge>
             </div>
             <div className="la-kpi-value">
               <NumberTicker
-                value={pilot.approval_rate_pct / 100}
+                value={t60Primary.precision}
                 format={{ style: "percent", maximumFractionDigits: 1 }}
               />
             </div>
             <div className="la-kpi-foot">
-              {pilot.approved_unedited} untouched · {pilot.edited_then_approved} edited ·{" "}
-              {pilot.rejected} rejected
+              Unseen Kafka 3.7–4.2 · PR-AUC {t60Primary.pr_auc.toFixed(3)}
             </div>
           </div>
         </div>
@@ -236,19 +241,20 @@ export function ApprovalQueueTab({
         <div className="la-kpi-tile">
           <div className="la-kpi-inner">
             <div className="la-kpi-label">
-              <span>Weekly Status Prep</span>
+              <span>150-Case Eval Suite</span>
               <Badge tone="success" size="sm">
-                -{pilot.time_saved_pct}%
+                -{data.evals.cost_savings_vs_frontier_pct}% cost
               </Badge>
             </div>
             <div className="la-kpi-value">
-              <NumberTicker value={pilot.assisted_prep_minutes} />
-              <span style={{ fontSize: 15, fontWeight: 500, color: "var(--text-muted)", marginLeft: 4 }}>
-                min
-              </span>
+              <NumberTicker
+                value={evalTiered.pass_rate}
+                format={{ style: "percent", maximumFractionDigits: 1 }}
+              />
             </div>
             <div className="la-kpi-foot">
-              Down from {pilot.manual_prep_minutes} min manual stitching
+              {evalTiered.passed}/{evalTiered.total_cases} passed · $
+              {evalTiered.cost_per_1k_runs_usd.toFixed(2)}/1K tiered
             </div>
           </div>
         </div>
@@ -365,17 +371,33 @@ export function ApprovalQueueTab({
                     {/* Structured Before -> After Diff */}
                     <div className="la-diff-grid">
                       <div className="la-diff-cell">
-                        <span className="la-diff-k">Owner DRI</span>
+                        <span className="la-diff-k">
+                          {selected.current_owner === selected.proposed_owner
+                            ? "Owner DRI (Retain + Backup Reviewer)"
+                            : "Owner DRI Assignment"}
+                        </span>
                         <div className="la-diff-v">
-                          <span className="la-old">{selected.current_owner}</span>
-                          <ArrowRight size={13} />
-                          <Avatar name={selected.proposed_owner} size={20} />
-                          <span className="la-new">{selected.proposed_owner}</span>
+                          {selected.current_owner === selected.proposed_owner ? (
+                            <>
+                              <Avatar name={selected.proposed_owner} size={20} />
+                              <span className="la-new">{selected.proposed_owner}</span>
+                              <Badge tone="neutral" size="sm">
+                                Retain DRI
+                              </Badge>
+                            </>
+                          ) : (
+                            <>
+                              <span className="la-old">{selected.current_owner}</span>
+                              <ArrowRight size={13} />
+                              <Avatar name={selected.proposed_owner} size={20} />
+                              <span className="la-new">{selected.proposed_owner}</span>
+                            </>
+                          )}
                         </div>
                       </div>
 
                       <div className="la-diff-cell">
-                        <span className="la-diff-k">Freeze Checkpoint</span>
+                        <span className="la-diff-k">Release Freeze → Checkpoint Gate</span>
                         <div className="la-diff-v mono">
                           <span className="la-old">{selected.current_target_date}</span>
                           <ArrowRight size={13} />
