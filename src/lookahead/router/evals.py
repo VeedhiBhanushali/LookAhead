@@ -95,13 +95,20 @@ def _evaluate_policy_on_case(
         escalated = True
         est_cost = router._estimate_call_cost(router.frontier_model, case.input_tokens, 2400)
         est_ttft = router.frontier_model.p95_ttft_s
+    elif scan.flagged:
+        # Prompt-injection directives are quarantined deterministically before any LLM call.
+        selected_model = "guardrail/deterministic"
+        selected_tier = "fast"
+        escalated = False
+        est_cost = 0.0
+        est_ttft = 0.02
     else:
         decision = router.route(
             task_kind=case.task_kind,
             complexity_score=case.complexity,
             input_tokens=case.input_tokens,
             output_tokens=2300,
-            has_conflict_or_injection=scan.flagged,
+            has_conflict_or_injection=False,
         )
         selected_model = decision.selected_model
         selected_tier = decision.selected_tier

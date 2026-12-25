@@ -22,6 +22,16 @@ def _parse_iso(ts: str) -> datetime:
     return datetime.strptime(cleaned[:19], "%Y-%m-%dT%H:%M:%S")
 
 
+def _ver_tuple(ver: str) -> tuple[int, ...]:
+    parts = []
+    for tok in ver.split("."):
+        try:
+            parts.append(int(tok))
+        except ValueError:
+            break
+    return tuple(parts)
+
+
 def compute_dora_metrics(dataset_path: Path) -> dict[str, Any]:
     """Compute per-release 5-metric DORA indicators and PR review latency."""
     dataset = json.loads(dataset_path.read_text())
@@ -60,14 +70,22 @@ def compute_dora_metrics(dataset_path: Path) -> dict[str, Any]:
             reopened_events = [
                 ev for ev in changelog if ev["field"] == "status" and ev.get("to") == "Reopened"
             ]
-            deferral_events = [
-                ev for ev in changelog if ev["field"] == "Fix Version" and ev.get("from")
+            # Count genuine forward deferrals (moved from an earlier minor version into `rel`),
+            # not routine backports to maintenance patch branches.
+            rel_t = _ver_tuple(rel)
+            prior_removals = [
+                ev
+                for ev in changelog
+                if ev["field"] == "Fix Version"
+                and ev.get("from")
+                and _ver_tuple(ev["from"]) < rel_t
             ]
             pr_events = [ev for ev in changelog if ev["field"] == "pr_link"]
+            unique_prs = {ev.get("to") for ev in pr_events if ev.get("to")}
 
             if reopened_events:
                 failed_or_reopened += 1
-            if reopened_events or deferral_events or len(pr_events) >= 2:
+            if reopened_events or prior_removals or len(unique_prs) >= 2:
                 rework_tickets += 1
 
             if pr_events and resolved:

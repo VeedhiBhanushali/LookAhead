@@ -223,7 +223,7 @@ def validate_telemetry_tables(
                 DriftCheck(
                     id=f"null_sla_{col}",
                     category="null_spike",
-                    title=f"Null rate on `{col}`",
+                    title=f"Null rate on {col}",
                     severity=sev,
                     observed=f"{null_rate * 100:.1f}% ({null_cnt}/{row_count} rows)",
                     expected=f"<= {max_null_rate * 100:.1f}%",
