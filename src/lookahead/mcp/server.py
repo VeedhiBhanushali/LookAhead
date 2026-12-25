@@ -140,7 +140,7 @@ class LookAheadToolRuntime:
 
     def check_kpi_drift(self) -> dict[str, Any]:
         self.rbac.authorize("agent_copilot", "check_kpi_drift")
-        result = run_default_drift_check()
+        result = run_default_drift_check(kafka_path=self.kafka_data_path)
         self._session_payloads.append(result)
         return result
 
