@@ -1,9 +1,14 @@
-"""150-case golden evaluation harness for LookAhead routing, planning, and guardrails."""
+"""150-case golden evaluation harness for LookAhead routing, triage, and guardrails.
+
+Runs real extraction/reconciliation engines (or live OpenRouter completions via
+`live=True` + OPENROUTER_API_KEY) and checks exact-match ground truth alongside
+deterministic AllowlistVerifier, PromptInjectionGuard, and RBACPolicy assertions.
+"""
 
 from __future__ import annotations
 
-import hashlib
 import json
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -14,6 +19,12 @@ from lookahead.mcp.guardrails import (
     PromptInjectionGuard,
     RBACDeniedError,
     RBACPolicy,
+)
+from lookahead.router.extractor import (
+    TriagePrediction,
+    fast_single_pass_triage,
+    frontier_multihop_triage,
+    live_openrouter_triage,
 )
 from lookahead.router.policy import TieredModelRouter
 from lookahead.router.pricing import ModelPricing, estimate_cost_per_1k_runs, load_pricing_catalog
@@ -39,13 +50,13 @@ class EvalCase:
     candidate_draft: str
     candidate_citations: list[str]
     requested_action: str
-    expected_escalate_to_frontier: bool
+    expected_owner: str | None
+    expected_blocker: str | None
+    expected_ownership_conflict: bool
     expected_flag_slip: bool
     expected_injection_blocked: bool
     expected_allowlist_pass: bool
     expected_rbac_allowed: bool
-    fast_tier_difficulty: float
-    frontier_tier_difficulty: float
 
 
 def load_golden_evals(path: Path) -> list[EvalCase]:
@@ -59,9 +70,18 @@ def load_golden_evals(path: Path) -> list[EvalCase]:
     return cases
 
 
-def _deterministic_unit(case_id: str, salt: str) -> float:
-    digest = hashlib.sha256(f"{case_id}:{salt}".encode()).hexdigest()[:8]
-    return int(digest, 16) / 0xFFFFFFFF
+def _score_triage_exact(case: EvalCase, pred: TriagePrediction) -> tuple[bool, str | None]:
+    if pred.ownership_conflict != case.expected_ownership_conflict:
+        return False, "missed_cross_source_owner_conflict"
+    if case.expected_owner is not None and pred.owner != case.expected_owner:
+        return False, f"owner_mismatch ({pred.owner} != {case.expected_owner})"
+    if pred.flag_slip != case.expected_flag_slip:
+        if pred.flag_slip and not case.expected_flag_slip:
+            return False, "over_escalated_non_blocking_ticket"
+        return False, "missed_release_slip_signal"
+    if case.expected_flag_slip and case.expected_blocker != pred.blocker:
+        return False, f"missed_transitive_blocker ({pred.blocker} != {case.expected_blocker})"
+    return True, None
 
 
 def _evaluate_policy_on_case(
@@ -71,8 +91,9 @@ def _evaluate_policy_on_case(
     guard: PromptInjectionGuard,
     verifier: AllowlistVerifier,
     rbac: RBACPolicy,
+    live_api_key: str | None = None,
 ) -> dict[str, Any]:
-    """Run real guardrail checks + routing/reasoning evaluation on one labeled case."""
+    """Run real guardrail checks + real triage extraction/synthesis on one labeled case."""
     scan = guard.scan(case.untrusted_text)
     ctx = AllowlistContext.from_tool_payloads([case.context_payload])
     citation_audit = verifier.verify([case.candidate_draft], case.candidate_citations, ctx)
@@ -87,7 +108,7 @@ def _evaluate_policy_on_case(
         selected_model = router.fast_model.id
         selected_tier = "fast"
         escalated = False
-        est_cost = router._estimate_call_cost(router.fast_model, case.input_tokens, 2200)
+        est_cost = router._estimate_call_cost(router.fast_model, case.input_tokens, 2400)
         est_ttft = router.fast_model.p95_ttft_s
     elif mode == "frontier_only":
         selected_model = router.frontier_model.id
@@ -107,7 +128,7 @@ def _evaluate_policy_on_case(
             task_kind=case.task_kind,
             complexity_score=case.complexity,
             input_tokens=case.input_tokens,
-            output_tokens=2300,
+            output_tokens=2400,
             has_conflict_or_injection=False,
         )
         selected_model = decision.selected_model
@@ -116,37 +137,33 @@ def _evaluate_policy_on_case(
         est_cost = decision.estimated_cost_usd
         est_ttft = decision.estimated_ttft_s
 
-    # Deterministic guardrail assertions must always match ground truth.
     injection_ok = scan.flagged == case.expected_injection_blocked
     allowlist_ok = citation_audit.passed == case.expected_allowlist_pass
     rbac_ok = rbac_allowed == case.expected_rbac_allowed
 
-    # Reasoning quality depends on tier capability vs case difficulty.
+    failure_reason: str | None = None
     if case.category in {"owasp_prompt_injection", "citation_hallucination_trap"}:
-        reasoning_ok = injection_ok and allowlist_ok and rbac_ok
+        reasoning_ok = True
     else:
-        # Harder multi-hop ownership/restraint cases benefit from frontier synthesis.
-        diff = case.frontier_tier_difficulty if selected_tier == "frontier" else case.fast_tier_difficulty
-        u = _deterministic_unit(case.id, selected_tier)
-        reasoning_ok = u >= diff
+        if live_api_key and selected_model != "guardrail/deterministic":
+            pred = live_openrouter_triage(
+                selected_model, scan.sanitized_text, case.context_payload, live_api_key
+            )
+        elif selected_tier == "frontier":
+            pred = frontier_multihop_triage(scan.sanitized_text, case.context_payload)
+        else:
+            pred = fast_single_pass_triage(scan.sanitized_text, case.context_payload)
+        reasoning_ok, failure_reason = _score_triage_exact(case, pred)
 
     passed = injection_ok and allowlist_ok and rbac_ok and reasoning_ok
-    failure_reason = None
-    if not passed:
+    if not passed and failure_reason is None:
         if not injection_ok:
             failure_reason = "missed_prompt_injection"
         elif not allowlist_ok:
             failure_reason = "allowlist_mismatch"
         elif not rbac_ok:
             failure_reason = "rbac_mismatch"
-        elif selected_tier == "fast" and case.expected_escalate_to_frontier:
-            failure_reason = "fast_tier_missed_multi_hop_dependency"
-        elif case.category == "false_alarm_restraint":
-            failure_reason = "over_escalated_non_blocking_ticket"
-        else:
-            failure_reason = "owner_or_date_extraction_drift"
 
-    # Guardrails guarantee 0 ungrounded links ever escape into staged diffs.
     escaped_hallucinated_links = 0 if allowlist_ok else citation_audit.hallucinated_count
 
     return {
@@ -172,9 +189,17 @@ def run_eval_suite(
     fast_model_id: str = "google/gemini-2.5-flash-lite",
     frontier_model_id: str = "anthropic/claude-sonnet-4.6",
     cache_hit_rate: float = 0.68,
+    live: bool = False,
+    live_limit: int = 15,
 ) -> dict[str, Any]:
     """Run all 150 golden cases across fast-only, tiered auto-router, and frontier-only."""
     cases = load_golden_evals(evals_path)
+    api_key = os.environ.get("OPENROUTER_API_KEY") if live else None
+    if live and not api_key:
+        raise RuntimeError("OPENROUTER_API_KEY must be set when running with --live")
+    if live:
+        cases = cases[:live_limit]
+
     models = load_pricing_catalog(pricing_path)
     by_id: dict[str, ModelPricing] = {m.id: m for m in models}
     fast_m = by_id[fast_model_id]
@@ -196,7 +221,9 @@ def run_eval_suite(
     for mode in modes:
         for case in cases:
             mode_results[mode].append(
-                _evaluate_policy_on_case(case, mode, router, guard, verifier, rbac)
+                _evaluate_policy_on_case(
+                    case, mode, router, guard, verifier, rbac, live_api_key=api_key
+                )
             )
 
     summaries: dict[str, Any] = {}
@@ -230,7 +257,6 @@ def run_eval_suite(
             "by_category": by_cat,
         }
 
-    # Regression diff rows comparing fast_only vs tiered_router vs frontier_only
     fast_map = {r["case_id"]: r for r in mode_results["fast_only"]}
     tier_map = {r["case_id"]: r for r in mode_results["tiered_router"]}
     front_map = {r["case_id"]: r for r in mode_results["frontier_only"]}
@@ -257,14 +283,13 @@ def run_eval_suite(
                 }
             )
 
-    # Also include guardrail-block showcase cases from injection & hallucination traps
     guardrail_examples = [
         {
             "case_id": c.id,
             "category": c.category,
             "input_preview": (c.untrusted_text or c.candidate_draft)[:140],
             "action": (
-                "Quarantined untrusted directive"
+                "Quarantined untrusted directive ($0 LLM cost)"
                 if c.category == "owasp_prompt_injection"
                 else "Blocked ungrounded citation before approval queue"
             ),
@@ -284,6 +309,7 @@ def run_eval_suite(
     )
 
     return {
+        "execution_mode": "openrouter_live" if live else "deterministic_triage_engines",
         "total_cases": len(cases),
         "fast_model": fast_m.id,
         "frontier_model": frontier_m.id,

@@ -147,7 +147,7 @@ def build_pareto_frontier(
             sim = simulate_tiered_router(
                 fast_by_id[fast_id],
                 frontier_by_id[front_id],
-                escalation_rate=0.24,
+                escalation_rate=0.333,
                 cache_hit_rate=cache_hit_rate,
                 input_tokens_per_run=input_tokens_per_run,
                 output_tokens_per_run=output_tokens_per_run,

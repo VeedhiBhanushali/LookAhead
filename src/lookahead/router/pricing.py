@@ -217,30 +217,24 @@ def estimate_cost_per_1k_runs(
 def simulate_tiered_router(
     fast_model: ModelPricing,
     frontier_model: ModelPricing,
-    escalation_rate: float = 0.24,
+    escalation_rate: float = 0.34,
     cache_hit_rate: float = 0.68,
     input_tokens_per_run: int = 86_000,
     output_tokens_per_run: int = 2_400,
     budget_cap_usd_per_1k: float | None = None,
 ) -> dict[str, Any]:
-    """Compare tiered routing (fast extraction + selective frontier synthesis) vs single frontier."""
+    """Compare whole-run tiered routing (fast tier + selective frontier escalation) vs single frontier.
+
+    Uses the exact same per-run cost formula as `evals.py` so simulator projections and
+    150-case evaluation costs reconcile directly.
+    """
     esc = min(max(escalation_rate, 0.0), 1.0)
-    # Tiered runs execute 75% of tokens in fast extraction steps and escalate
-    # multi-hop critical-path synthesis on `esc` fraction of runs.
-    fast_cost = estimate_cost_per_1k_runs(
+    fast_only_cost = estimate_cost_per_1k_runs(
         fast_model,
-        input_tokens_per_run=int(input_tokens_per_run * 0.78),
-        output_tokens_per_run=int(output_tokens_per_run * 0.65),
+        input_tokens_per_run=input_tokens_per_run,
+        output_tokens_per_run=output_tokens_per_run,
         cache_hit_rate=cache_hit_rate,
     )
-    frontier_escalation_cost = estimate_cost_per_1k_runs(
-        frontier_model,
-        input_tokens_per_run=int(input_tokens_per_run * 0.35),
-        output_tokens_per_run=int(output_tokens_per_run * 0.60),
-        cache_hit_rate=min(cache_hit_rate + 0.08, 0.95),
-    )
-    tiered_cost = round(fast_cost + esc * frontier_escalation_cost, 2)
-
     frontier_only_cost = estimate_cost_per_1k_runs(
         frontier_model,
         input_tokens_per_run=input_tokens_per_run,
@@ -248,31 +242,34 @@ def simulate_tiered_router(
         cache_hit_rate=cache_hit_rate,
     )
 
-    budget_throttled = False
     effective_esc = esc
+    tiered_cost = round((1.0 - effective_esc) * fast_only_cost + effective_esc * frontier_only_cost, 2)
+    budget_throttled = False
+
     if budget_cap_usd_per_1k is not None and tiered_cost > budget_cap_usd_per_1k:
         budget_throttled = True
-        headroom = max(0.0, budget_cap_usd_per_1k - fast_cost)
-        effective_esc = round(
-            min(esc, headroom / frontier_escalation_cost) if frontier_escalation_cost > 0 else 0.0,
-            3,
+        spread = frontier_only_cost - fast_only_cost
+        headroom = max(0.0, budget_cap_usd_per_1k - fast_only_cost)
+        effective_esc = round(min(esc, headroom / spread) if spread > 0 else 0.0, 3)
+        tiered_cost = round(
+            (1.0 - effective_esc) * fast_only_cost + effective_esc * frontier_only_cost, 2
         )
-        tiered_cost = round(fast_cost + effective_esc * frontier_escalation_cost, 2)
 
-    # Pass rate approaches frontier as escalation covers complex multi-hop cases
-    # (diminishing returns past ~25% escalation since ~75% of sprint steps are structured extraction).
-    coverage = min(1.0, effective_esc / 0.28) if effective_esc < 0.28 else 1.0
+    # Pass rate approaches frontier as escalation covers multi-hop conflict/restraint cases (~34% of volume).
+    coverage = min(1.0, effective_esc / 0.34) if effective_esc < 0.34 else 1.0
     gap = max(0.0, frontier_model.eval_pass_rate - fast_model.eval_pass_rate)
-    tiered_pass_rate = round(fast_model.eval_pass_rate + gap * (0.86 * coverage + 0.14 * effective_esc), 4)
+    tiered_pass_rate = round(
+        fast_model.eval_pass_rate + gap * (0.90 * coverage + 0.10 * effective_esc), 4
+    )
 
-    # Weighted p95 TTFT
     tiered_p95_ttft = round(
-        fast_model.p95_ttft_s * (1.0 - effective_esc * 0.55)
-        + frontier_model.p95_ttft_s * (effective_esc * 0.55),
+        fast_model.p95_ttft_s * (1.0 - effective_esc) + frontier_model.p95_ttft_s * effective_esc,
         2,
     )
     savings_pct = round(
-        ((frontier_only_cost - tiered_cost) / frontier_only_cost) * 100.0 if frontier_only_cost > 0 else 0.0,
+        ((frontier_only_cost - tiered_cost) / frontier_only_cost) * 100.0
+        if frontier_only_cost > 0
+        else 0.0,
         1,
     )
 
