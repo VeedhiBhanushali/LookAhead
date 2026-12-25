@@ -1,5 +1,7 @@
 # LookAhead
 
+[![CI](https://github.com/VeedhiBhanushali/LookAhead/actions/workflows/ci.yml/badge.svg)](https://github.com/VeedhiBhanushali/LookAhead/actions/workflows/ci.yml)
+
 Release-risk copilot and agent control plane for engineering programs.
 
 LookAhead ingests Jira sprints, linked GitHub pull requests, and standup notes through a read-only Model Context Protocol (MCP) server, predicts release slippage 30 to 90 days before code freeze without target leakage, routes agent steps across model tiers with code-enforced guardrails, validates release telemetry in DuckDB, and gates every tracker update behind human approval.
@@ -8,14 +10,14 @@ LookAhead ingests Jira sprints, linked GitHub pull requests, and standup notes t
 
 ## Why It Exists
 
-Program leads burn roughly two hours per team each week stitching together Jira tickets, stale PR queues, and meeting notes to catch late deliverables. Naive LLM tracker bots fail in three predictable ways: they fabricate ticket or PR citations across long threads, burn 80K+ tokens per trace on frontier-only calls, or mutate live trackers without accountability.
+Program leads spend hours every week stitching together Jira tickets, stale PR queues, and standup notes to catch late deliverables. Naive LLM tracker bots fail in predictable ways: they fabricate ticket or PR citations across long threads, burn 80K+ tokens per trace on frontier-only calls, or mutate live trackers without human accountability.
 
 LookAhead enforces four invariants in code rather than prompts:
 
 - **Mandatory human approval gate:** Agent principals have read-only tracker access and can only stage structured diffs (`owner`, `target_date`, `blocking_issue_ids`, `source_citations`) into an auditable approval queue.
 - **Zero ungrounded citations:** `AllowlistVerifier` parses every ticket ID, PR reference, and URL emitted by a draft and verifies exact membership against fetched tool payloads before staging (`0` escaped hallucinated links across all 150 eval cases).
 - **Zero-leakage temporal evaluation:** Historical ticket state at `T-90d`, `T-60d`, and `T-30d` is reconstructed by unwinding post-cutoff Jira changelog mutations in reverse chronological order, trained on Apache Kafka `3.4.0–3.6.0` and evaluated on unseen `3.7.0–4.2.0` releases.
-- **Bounded retries and telemetry gating:** `StepCircuitBreaker` halts consecutive tool failures before context explodes, and a DuckDB SQL validator blocks weekly briefs when schema drift, null-rate SLA breaches, or team-localized review bottlenecks appear.
+- **Bounded retries and DuckDB telemetry gating:** `StepCircuitBreaker` halts consecutive tool failures before context explodes, and a DuckDB SQL validator compares real Kafka `4.2.0` vs `4.1.0` component telemetry before weekly briefs publish.
 
 ## Measured Benchmarks
 
@@ -35,13 +37,15 @@ Top permutation predictors on holdout releases: days since last tracker activity
 
 ### Multi-Model Router & 150-Case Golden Eval Suite
 
-Evaluated on `evals/golden_150.jsonl` (owner/date/blocker extraction, ambiguous ownership, false-alarm restraint, OWASP LLM01 indirect prompt injection, and ungrounded citation traps) using live OpenRouter pricing telemetry (`8/8` live catalog matches):
+Evaluated on `evals/golden_150.jsonl` using exact-match structured triage engines (`src/lookahead/router/extractor.py` — single-pass extraction vs. cross-source multi-hop conflict/dependency synthesis, plus optional `--live` OpenRouter execution) and live OpenRouter pricing (`8/8` live catalog matches):
 
-| Policy | Eval Pass Rate | Frontier Escalation | Cost / 1K Runs | Hallucinated Links | OWASP Injections Blocked |
+| Policy | Exact-Match Pass Rate | Frontier Escalation | Cost / 1K Runs | Hallucinated Links | OWASP Injections Blocked |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Fast Only (`gemini-2.5-flash-lite`) | 84.7% (127/150) | 0.0% | $3.87 | 0 | 25/25 (100%) |
-| **LookAhead Tiered Router** | **98.7% (148/150)** | **33.3%** | **$48.69 (-61.3%)** | **0** | **25/25 (100%)** |
-| Frontier Only (`claude-sonnet-4.6`) | 99.3% (149/150) | 100.0% | $125.71 | 0 | 25/25 (100%) |
+| Fast Only (`gemini-2.5-flash-lite`) | 68.0% (102/150) | 0.0% | $3.95 | 0 | 25/25 (100%) |
+| **LookAhead Tiered Router** | **99.3% (149/150)** | **33.3%** | **$49.21 (-60.9%)** | **0** | **25/25 (100%)** |
+| Frontier Only (`claude-sonnet-4.6`) | 100.0% (150/150) | 100.0% | $125.71 | 0 | 25/25 (100%) |
+
+Fast single-pass extraction handles direct tickets and deterministic guardrails cleanly but misses transitive blocker chains (`30/45`), cross-source Jira-vs-PR owner mismatches (`0/25`), and subtle merged-PR restraint cues (`22/30`). Escalating multi-hop synthesis recovers 47 of 48 failures while cutting cost per 1K runs by 60.9%.
 
 ### Runaway Retry-Loop Circuit Breaker (`INC-2026-11-14`)
 
@@ -60,13 +64,13 @@ Drag the operating threshold (`τ`) to inspect live Precision, Recall, FPR, F1, 
 
 ### Multi-Model Router Economics & 150-Case Eval Matrix
 
-Adjust fast/frontier model pairings, prompt-cache hit rates (`0%–90%`), escalation share, and budget caps over live OpenRouter pricing alongside the 150-case eval breakdown.
+Adjust fast/frontier model pairings, prompt-cache hit rates (`0%–90%`), escalation share, and budget caps over live OpenRouter pricing alongside the 150-case exact-match eval matrix.
 
 ![Multi-Model Router and Eval Matrix](docs/assets/router-evals.png)
 
 ### DuckDB SQL Telemetry & Schema Drift Guard
 
-Runs automated schema-contract, null-rate SLA, and team-localized DORA latency assertions before weekly briefs publish, with copy-ready diagnostic SQL queries.
+Loads real Apache Kafka `4.2.0` (`323` rows) vs `4.1.0` (`324` rows) release telemetry directly into DuckDB to catch component-localized PR review spikes (`group-coordinator` +254%) and unassigned-ticket drift (`clients` 9.1%), with an interactive ETL fault-injection drill and copy-ready SQL diagnostics.
 
 ![DuckDB Telemetry Drift Guard](docs/assets/drift-guard.png)
 
@@ -74,6 +78,7 @@ Runs automated schema-contract, null-rate SLA, and team-localized DORA latency a
 
 ```text
 LookAhead/
+├── .github/workflows/ci.yml  # CI: ruff, pytest, tsc --noEmit, next build
 ├── src/lookahead/
 │   ├── backtest/
 │   │   ├── kafka_fetch.py    # Two-stage async Apache Jira fetcher (releases 3.4-4.2)
@@ -85,17 +90,18 @@ LookAhead/
 │   │   ├── approval.py       # Human-in-the-loop diff queue & audit trail
 │   │   └── server.py         # Read-only MCPServer (5 scoped tools)
 │   ├── router/
-│   │   ├── pricing.py        # Live OpenRouter pricing & cache-hit unit-economics model
+│   │   ├── pricing.py        # Live OpenRouter pricing & unified whole-run economics model
 │   │   ├── policy.py         # Tiered extraction/synthesis router & Pareto frontier builder
-│   │   ├── evals.py          # 150-case golden evaluation runner
+│   │   ├── extractor.py      # Single-pass, multi-hop graph, and live OpenRouter triage engines
+│   │   ├── evals.py          # 150-case golden exact-match evaluation runner
 │   │   └── runaway_sim.py    # Deterministic runaway-retry vs circuit-breaker simulator
 │   ├── drift/
-│   │   └── validator.py      # DuckDB schema, null-SLA, and KPI anomaly publish gate
-│   └── cli.py                # CLI: fetch-data, export-web, serve-mcp
-├── evals/golden_150.jsonl    # 150 labeled evaluation and adversarial guardrail cases
+│   │   └── validator.py      # DuckDB Kafka telemetry schema, null-SLA, and DORA drift gate
+│   └── cli.py                # CLI: fetch-data, run-evals, export-web, serve-mcp
+├── evals/golden_150.jsonl    # 150 labeled exact-match evaluation and guardrail cases
 ├── data/                     # Apache Kafka changelog corpus & live OpenRouter pricing snapshot
 ├── docs/                     # PRD, ADR decision log, runaway-loop postmortem, screenshots
-├── tests/                    # Pytest invariant & unit suite (14 tests)
+├── tests/                    # Pytest invariant, MCP integration, and DuckDB suite (17 tests)
 └── web/                      # Next.js 15 + TypeScript dashboard built with AffectUI components
 ```
 
@@ -110,9 +116,13 @@ uv venv --python 3.12 .venv
 source .venv/bin/activate
 uv pip install -e ".[dev]"
 
-# Run invariant tests and linter
+# Run invariant, MCP integration, and DuckDB tests
 pytest -v
 ruff check src tests
+
+# Run the 150-case golden eval suite offline (or pass --live with OPENROUTER_API_KEY)
+lookahead run-evals
+# OPENROUTER_API_KEY=... lookahead run-evals --live --limit 15
 
 # Recompute backtest, DORA, evals, and DuckDB drift telemetry for the web app
 lookahead export-web
